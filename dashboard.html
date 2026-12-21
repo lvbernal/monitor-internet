@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="es-CO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Monitor de conexión de EMCALI</title>
+  <style>
+    :root {
+      font-family: system-ui, sans-serif;
+      color: #edf3fc;
+      background: #0e1420;
+      font-synthesis: none;
+      --surface: #151e2c;
+      --border: #2a3548;
+      --muted: #a4b3c9;
+      --online: #5fe1ad;
+      --offline: #ff996b;
+      --unobserved: #535f73;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(1060px, calc(100% - 32px)); margin: 48px auto; }
+    header, .section-head, .pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    header { margin-bottom: 28px; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(1.65rem, 4vw, 2.4rem); letter-spacing: -.05em; line-height: 1.1; }
+    h2 { font-size: 1.1rem; letter-spacing: -.015em; }
+    .muted { color: var(--muted); font-size: .875rem; }
+    .subtitle { margin-top: 8px; }
+    .status { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; font-size: .875rem; }
+    .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--unobserved); flex-shrink: 0; }
+    .dot[data-state="online"] { background: var(--online); }
+    .dot[data-state="offline"] { background: var(--offline); }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .metric, section { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+    .metric { padding: 16px 20px; }
+    .metric strong { display: block; margin-top: 7px; font-size: clamp(1.2rem, 3vw, 1.85rem); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+    section { padding: 20px; margin-bottom: 16px; }
+    .range { display: flex; gap: 4px; padding: 4px; background: #0e1420; border: 1px solid var(--border); border-radius: 9px; }
+    button { color: var(--muted); border: 0; background: transparent; padding: 6px 10px; border-radius: 6px; font: inherit; font-size: .82rem; cursor: pointer; }
+    button:hover:not(:disabled), button[aria-pressed="true"] { color: #edf3fc; background: #2b3a50; }
+    button:focus-visible { outline: 2px solid var(--online); outline-offset: 2px; }
+    button:disabled { opacity: .45; cursor: default; }
+    .range-caption { margin-top: 14px; }
+    .chart { position: relative; margin-top: 8px; }
+    canvas { display: block; width: 100%; height: 75px; }
+    .tooltip { position: absolute; top: 50px; z-index: 1; max-width: 100%; padding: 8px 10px; background: #0e1420; border: 1px solid var(--border); border-radius: 7px; pointer-events: none; font-size: .8rem; }
+    .legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; }
+    .legend span { display: inline-flex; gap: 6px; align-items: center; }
+    .table-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; font-size: .875rem; width: 100%; min-width: 505px; margin-top: 12px; }
+    th, td { text-align: left; padding: 11px 12px 11px 0; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+    th:nth-child(2) { width: 31%; }
+    td:nth-child(2) { font-variant-numeric: tabular-nums; }
+    .bar { width: 100%; height: 5px; margin-top: 6px; background: #273246; border-radius: 3px; }
+    .bar > span { display: block; min-width: 2px; height: 100%; background: var(--offline); border-radius: inherit; }
+    .empty { margin-top: 16px; padding: 14px 0; }
+    .pagination { margin-top: 12px; }
+    .pagination button { border: 1px solid var(--border); }
+    #error { color: var(--offline); margin-bottom: 16px; }
+    footer { margin: 18px 2px; line-height: 1.6; }
+    [hidden] { display: none !important; }
+    @media (max-width: 700px) {
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 540px) {
+      main { margin: 24px auto; }
+      .metric { padding: 12px 9px; }
+      .metric .muted { font-size: .75rem; }
+      section { padding: 14px; }
+      .legend { gap: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Monitor de conexión de EMCALI</h1>
+        <p class="subtitle muted" id="last-check">Esperando la primera verificación</p>
+      </div>
+      <div class="status" role="status"><span class="dot" id="status-dot"></span><span id="status">Iniciando</span></div>
+    </header>
+
+    <p id="error" role="alert" hidden>Se perdió la conexión con el monitor. Se muestran los últimos datos disponibles. La conexión se volverá a intentar automáticamente.</p>
+
+    <div class="metrics">
+      <div class="metric"><span class="muted">Disponibilidad</span><strong id="uptime">—</strong></div>
+      <div class="metric"><span class="muted">Tiempo monitoreado</span><strong id="monitored">—</strong></div>
+      <div class="metric"><span class="muted">Tiempo sin conexión</span><strong id="downtime">—</strong></div>
+      <div class="metric"><span class="muted">Cortes</span><strong id="count">—</strong></div>
+    </div>
+
+    <section aria-labelledby="timeline-title">
+      <div class="section-head">
+        <h2 id="timeline-title">Línea de tiempo de la conexión</h2>
+        <div class="range" role="group" aria-label="Periodo">
+          <button type="button" data-hours="24" aria-pressed="true">24 horas</button>
+          <button type="button" data-hours="168" aria-pressed="false">7 días</button>
+          <button type="button" data-hours="720" aria-pressed="false">30 días</button>
+        </div>
+      </div>
+      <p class="range-caption muted" id="coverage">Esperando mediciones</p>
+      <div class="chart">
+        <canvas id="timeline" role="img" aria-label="Línea de tiempo con periodos con conexión, sin conexión y sin monitoreo"></canvas>
+        <div class="tooltip" id="tooltip" hidden></div>
+      </div>
+      <div class="legend muted">
+        <span><i class="dot" data-state="online"></i>Con conexión</span>
+        <span><i class="dot" data-state="offline"></i>Sin conexión</span>
+        <span><i class="dot"></i>Sin monitoreo</span>
+      </div>
+    </section>
+
+    <section aria-labelledby="outages-title">
+      <h2 id="outages-title">Historial de cortes</h2>
+      <p class="subtitle muted">Cada fila muestra la duración total registrada de un corte.</p>
+      <p class="empty muted" id="empty">Esperando mediciones</p>
+      <div class="table-scroll" id="outages" hidden>
+        <table>
+          <thead><tr><th scope="col">Inicio</th><th scope="col">Duración</th><th scope="col">Último evento</th></tr></thead>
+          <tbody id="outage-rows"></tbody>
+        </table>
+      </div>
+      <div class="pagination" id="pagination" hidden>
+        <span class="muted" id="page-label"></span>
+        <div><button type="button" id="previous">Anterior</button> <button type="button" id="next">Siguiente</button></div>
+      </div>
+    </section>
+
+    <footer class="muted">La conexión se verifica cada 10 segundos. La disponibilidad se calcula sobre el tiempo monitoreado. Las fechas y horas se muestran en la zona horaria de tu navegador.</footer>
+  </main>
+
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const timeline = byId('timeline');
+    const tooltip = byId('tooltip');
+    const rangeButtons = document.querySelectorAll('[data-hours]');
+    const locale = document.documentElement.lang;
+    const dateTime = new Intl.DateTimeFormat(locale, {dateStyle: 'medium', timeStyle: 'medium'});
+    const timeTick = new Intl.DateTimeFormat(locale, {hour: 'numeric', minute: '2-digit'});
+    const dayTick = new Intl.DateTimeFormat(locale, {month: 'short', day: 'numeric'});
+    const uptimeFormat = new Intl.NumberFormat(locale, {style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const coverageFormat = new Intl.NumberFormat(locale, {style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1});
+    const countFormat = new Intl.NumberFormat(locale);
+    const formatDate = (seconds) => dateTime.format(seconds * 1000);
+    const connectionLabels = {online: 'Con conexión', offline: 'Sin conexión', unobserved: 'Sin monitoreo'};
+    const colors = {online: '#5fe1ad', offline: '#ff996b', unobserved: '#535f73'};
+    const pageSize = 10;
+    let hours = 24;
+    let data;
+    let offlinePeriods = [];
+    let page = 0;
+    let requestId = 0;
+
+    function duration(seconds) {
+      if (seconds < 1) return '<1\u00a0s';
+      const parts = [];
+      for (const [unit, label] of [[86400, 'd'], [3600, 'h'], [60, 'min'], [1, 's']]) {
+        const amount = Math.floor(seconds / unit);
+        if (amount) parts.push(`${countFormat.format(amount)}\u00a0${label}`);
+        seconds %= unit;
+      }
+      return parts.join(' ');
+    }
+
+    function drawTimeline() {
+      if (!data) return;
+      const width = timeline.clientWidth;
+      const height = timeline.clientHeight;
+      const ratio = window.devicePixelRatio || 1;
+      timeline.width = width * ratio;
+      timeline.height = height * ratio;
+      const ctx = timeline.getContext('2d');
+      ctx.scale(ratio, ratio);
+      const span = data.end - data.start;
+      const xAt = (time) => width * (time - data.start) / span;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(0, 8, width, 29, 5);
+      ctx.clip();
+      ctx.fillStyle = colors.unobserved;
+      ctx.fillRect(0, 8, width, 29);
+      // Paint outages last so a short interruption remains visible on long ranges.
+      for (const period of [...data.periods.filter((period) => period.online), ...offlinePeriods]) {
+        const left = Math.min(width - 1, xAt(Math.max(data.start, period.started_at)));
+        const barWidth = Math.max(period.online ? 1 : 2, xAt(period.ended_at) - left);
+        ctx.fillStyle = period.online ? colors.online : colors.offline;
+        ctx.fillRect(left, 8, barWidth, 29);
+      }
+      ctx.restore();
+
+      const ticks = width < 450 ? 3 : 6;
+      const labels = span <= 86400 ? timeTick : dayTick;
+      ctx.font = '12px system-ui';
+      for (let i = 0; i <= ticks; i++) {
+        const x = width * i / ticks;
+        ctx.fillStyle = '#535f73';
+        ctx.fillRect(Math.min(width - 1, x), 42, 1, 5);
+        ctx.fillStyle = '#a4b3c9';
+        ctx.textAlign = i === 0 ? 'left' : i === ticks ? 'right' : 'center';
+        ctx.fillText(labels.format((data.start + span * i / ticks) * 1000), x, 64);
+      }
+    }
+
+    function drawOutages() {
+      const count = offlinePeriods.length;
+      byId('empty').hidden = count > 0;
+      byId('empty').textContent = data.periods.length ? 'No se registraron cortes en este periodo.' : 'Aún no hay mediciones en este periodo.';
+      byId('outages').hidden = count === 0;
+      byId('pagination').hidden = count <= pageSize;
+      page = Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1));
+      const offset = page * pageSize;
+      const rows = byId('outage-rows');
+      rows.replaceChildren();
+      const maxSeconds = offlinePeriods.reduce((max, period) => Math.max(max, period.ended_at - period.started_at), 1);
+      for (const period of offlinePeriods.slice(offset, offset + pageSize)) {
+        const seconds = period.ended_at - period.started_at;
+        const row = rows.insertRow();
+        row.insertCell().textContent = formatDate(period.started_at);
+        const length = row.insertCell();
+        length.textContent = duration(seconds);
+        const bar = document.createElement('div');
+        bar.className = 'bar';
+        bar.setAttribute('aria-hidden', 'true');
+        const fill = document.createElement('span');
+        fill.style.width = `${100 * seconds / maxSeconds}%`;
+        bar.append(fill);
+        length.append(bar);
+
+        const label = {changed: 'Conexión restablecida', interrupted: 'Monitoreo interrumpido'}[period.resolution] || 'En curso';
+        row.insertCell().textContent = `${label} · ${formatDate(period.ended_at)}`;
+      }
+      byId('page-label').textContent = `${countFormat.format(offset + 1)}–${countFormat.format(Math.min(count, offset + pageSize))} de ${countFormat.format(count)}`;
+      byId('previous').disabled = page === 0;
+      byId('next').disabled = offset + pageSize >= count;
+    }
+
+    function render() {
+      let online = 0;
+      let offline = 0;
+      offlinePeriods = [];
+      for (const period of data.periods) {
+        const elapsed = Math.min(data.end, period.ended_at) - Math.max(data.start, period.started_at);
+        if (period.online) online += elapsed;
+        else {
+          offline += elapsed;
+          offlinePeriods.push(period);
+        }
+      }
+      offlinePeriods.reverse();
+      const measured = online + offline;
+      const coverage = measured / (data.end - data.start);
+      byId('uptime').textContent = measured ? uptimeFormat.format(online / measured) : '—';
+      byId('monitored').textContent = measured ? duration(measured) : '0\u00a0s';
+      byId('coverage').textContent = `Se monitoreó el ${coverageFormat.format(coverage)} del periodo`;
+      byId('downtime').textContent = offlinePeriods.length ? duration(offline) : '0\u00a0s';
+      byId('count').textContent = countFormat.format(offlinePeriods.length);
+      byId('status').textContent = data.status === 'unobserved' ? 'Esperando una verificación' : connectionLabels[data.status];
+      byId('status-dot').dataset.state = data.status;
+      const latest = data.periods.at(-1);
+      byId('last-check').textContent = latest ? `Última verificación · ${formatDate(latest.ended_at)}` : 'Esperando la primera verificación';
+      drawTimeline();
+      drawOutages();
+    }
+
+    async function refresh() {
+      const request = ++requestId;
+      try {
+        const response = await fetch(`/api/history?hours=${hours}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const history = await response.json();
+        if (request !== requestId) return;
+        data = history;
+        render();
+        byId('error').hidden = true;
+      } catch {
+        if (request !== requestId) return;
+        byId('error').hidden = false;
+        byId('status').textContent = 'Monitor no disponible';
+        byId('status-dot').dataset.state = 'unobserved';
+      }
+    }
+
+    for (const button of rangeButtons) {
+      button.addEventListener('click', () => {
+        hours = Number(button.dataset.hours);
+        page = 0;
+        rangeButtons.forEach((choice) => choice.setAttribute('aria-pressed', choice === button));
+        refresh();
+      });
+    }
+    byId('previous').addEventListener('click', () => { page--; drawOutages(); });
+    byId('next').addEventListener('click', () => { page++; drawOutages(); });
+
+    timeline.addEventListener('pointermove', (event) => {
+      if (!data || event.offsetY < 8 || event.offsetY > 37) {
+        tooltip.hidden = true;
+        return;
+      }
+      const x = event.offsetX;
+      const secondsPerPixel = (data.end - data.start) / timeline.clientWidth;
+      const timestamp = data.start + x * secondsPerPixel;
+      const period = offlinePeriods.find(({started_at, ended_at}) =>
+        started_at <= timestamp && timestamp <= Math.max(ended_at, started_at + 2 * secondsPerPixel)
+      ) || data.periods.find(({started_at, ended_at}) => started_at <= timestamp && timestamp <= ended_at);
+      const label = period ? (period.online ? connectionLabels.online : `${connectionLabels.offline} · ${duration(period.ended_at - period.started_at)}`) : connectionLabels.unobserved;
+      tooltip.textContent = `${formatDate(timestamp)} · ${label}`;
+      tooltip.hidden = false;
+      tooltip.style.left = `${Math.max(0, Math.min(x, timeline.clientWidth - tooltip.offsetWidth))}px`;
+    });
+    timeline.addEventListener('pointerleave', () => { tooltip.hidden = true; });
+    window.addEventListener('resize', drawTimeline);
+    refresh();
+    window.setInterval(refresh, 10000);
+  </script>
+</body>
+</html>

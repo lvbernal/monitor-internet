@@ -1,0 +1,11 @@
+[Unit]
+Description=EMCALI internet connectivity monitor
+
+[Service]
+WorkingDirectory=%Y
+ExecStart=python3 monitor.py
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
